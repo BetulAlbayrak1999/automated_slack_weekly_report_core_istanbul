@@ -1,0 +1,27 @@
+# deps
+node_modules
+.pnpm-store
+
+# next
+.next
+out
+
+# env
+.env
+.env.local
+.env.*.local
+
+# local state
+data/settings.json
+data/cache/
+
+# system
+.DS_Store
+Thumbs.db
+
+# python temp
+__pycache__/
+*.pyc
+
+# generated reports
+reports/
