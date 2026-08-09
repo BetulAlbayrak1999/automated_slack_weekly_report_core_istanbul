@@ -1,7 +1,5 @@
-import { createAdminClient } from "./supabase/server";
+import { createClient } from "./supabase/server";
 import type { AppSettings } from "./types";
-
-const SETTINGS_ROW_ID = "default";
 
 const DEFAULT_SYSTEM_PROMPT = `You are an assistant that turns a period of Slack check-in / check-out messages
 from ONE team member into a COMPLETE and DETAILED weekly status report.
@@ -84,12 +82,24 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
 };
 
+async function requireUserId(): Promise<string> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not authenticated.");
+  return user.id;
+}
+
+/** Settings are per-user: each signed-in person has their own channel/LLM config. */
 export async function loadSettings(): Promise<AppSettings> {
-  const supabase = createAdminClient();
+  const supabase = await createClient();
+  const userId = await requireUserId();
+
   const { data, error } = await supabase
     .from("app_settings")
     .select("channel, llm")
-    .eq("id", SETTINGS_ROW_ID)
+    .eq("user_id", userId)
     .maybeSingle();
 
   if (error || !data) return DEFAULT_SETTINGS;
@@ -104,14 +114,25 @@ export async function loadSettings(): Promise<AppSettings> {
 }
 
 export async function saveSettings(next: AppSettings): Promise<void> {
-  const supabase = createAdminClient();
+  const supabase = await createClient();
+  const userId = await requireUserId();
+
   const { error } = await supabase.from("app_settings").upsert({
-    id: SETTINGS_ROW_ID,
+    user_id: userId,
     channel: next.channel,
     llm: next.llm,
     updated_at: new Date().toISOString(),
   });
   if (error) throw new Error(`Failed to save settings: ${error.message}`);
+}
+
+/** Deletes the caller's settings row so the next `loadSettings()` falls back to defaults. */
+export async function resetSettings(): Promise<void> {
+  const supabase = await createClient();
+  const userId = await requireUserId();
+
+  const { error } = await supabase.from("app_settings").delete().eq("user_id", userId);
+  if (error) throw new Error(`Failed to reset settings: ${error.message}`);
 }
 
 export { DEFAULT_SETTINGS, DEFAULT_SYSTEM_PROMPT };

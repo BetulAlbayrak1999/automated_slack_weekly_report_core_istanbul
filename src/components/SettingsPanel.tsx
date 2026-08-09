@@ -14,6 +14,7 @@ interface Props {
     deepseek: boolean;
   };
   onSave: (next: AppSettings) => Promise<void>;
+  onReset: () => Promise<void>;
 }
 
 const MODEL_SUGGESTIONS: Record<LlmProvider, string[]> = {
@@ -40,9 +41,10 @@ const PROVIDER_LABEL: Record<LlmProvider, string> = {
   deepseek: "DeepSeek",
 };
 
-export function SettingsPanel({ open, onClose, settings, keys, onSave }: Props) {
+export function SettingsPanel({ open, onClose, settings, keys, onSave, onReset }: Props) {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [saving, setSaving] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -60,10 +62,10 @@ export function SettingsPanel({ open, onClose, settings, keys, onSave }: Props) 
       onClick={onClose}
     >
       <div
-        className="mt-16 w-full max-w-2xl rounded-2xl bg-white shadow-2xl"
+        className="mt-16 flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-gray-100 px-6 py-4">
           <div>
             <h2 className="text-lg font-semibold text-gray-900">Settings</h2>
             <p className="text-xs text-gray-500">
@@ -80,7 +82,7 @@ export function SettingsPanel({ open, onClose, settings, keys, onSave }: Props) 
           </button>
         </div>
 
-        <div className="space-y-5 px-6 py-5">
+        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
           <section>
             <label className="mb-1 block text-sm font-semibold text-gray-800">
               Slack channel
@@ -219,33 +221,55 @@ export function SettingsPanel({ open, onClose, settings, keys, onSave }: Props) 
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-gray-100 px-6 py-4">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-gray-100 px-6 py-4">
           <button
             type="button"
-            onClick={onClose}
-            className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={saving}
+            disabled={resetting || saving}
             onClick={async () => {
-              setSaving(true);
+              if (!confirm("Reset your settings to the defaults? This can't be undone.")) return;
+              setResetting(true);
               setError(null);
               try {
-                await onSave(draft);
+                await onReset();
                 onClose();
               } catch (err) {
                 setError(err instanceof Error ? err.message : String(err));
               } finally {
-                setSaving(false);
+                setResetting(false);
               }
             }}
-            className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+            className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-600 hover:border-red-300 hover:text-red-700 disabled:opacity-50"
           >
-            {saving ? "Saving\u2026" : "Save settings"}
+            {resetting ? "Resetting\u2026" : "Reset to default"}
           </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={saving || resetting}
+              onClick={async () => {
+                setSaving(true);
+                setError(null);
+                try {
+                  await onSave(draft);
+                  onClose();
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setSaving(false);
+                }
+              }}
+              className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+            >
+              {saving ? "Saving\u2026" : "Save settings"}
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -126,13 +126,21 @@ export async function getUser(userId: string): Promise<SlackUserSummary | null> 
 
 // ---------- Channels ----------
 
+// Resolving a channel name to an ID means paging through the whole workspace
+// channel list, which is the single slowest Slack call we make. It almost
+// never changes within a warm server instance, so cache it there.
+const channelIdCache = new Map<string, string>();
+
 export async function resolveChannelId(channelOrId: string): Promise<string> {
   // If already a Slack ID (C..., G..., D...), return as-is.
   if (/^[CGD][A-Z0-9]{6,}$/i.test(channelOrId)) {
     return channelOrId.toUpperCase();
   }
-  const client = getSlackClient();
   const name = channelOrId.replace(/^#/, "").toLowerCase();
+  const cached = channelIdCache.get(name);
+  if (cached) return cached;
+
+  const client = getSlackClient();
   let cursor: string | undefined;
   do {
     const res = await callSlack("conversations.list", () =>
@@ -144,10 +152,13 @@ export async function resolveChannelId(channelOrId: string): Promise<string> {
       })
     );
     for (const c of res.channels ?? []) {
-      if (c.id && c.name?.toLowerCase() === name) return c.id;
+      if (c.id && c.name) channelIdCache.set(c.name.toLowerCase(), c.id);
     }
     cursor = res.response_metadata?.next_cursor || undefined;
   } while (cursor);
+
+  const resolved = channelIdCache.get(name);
+  if (resolved) return resolved;
   throw new Error(
     `Could not find a channel named #${name}. Make sure the user token has access to it.`
   );
@@ -203,44 +214,54 @@ export async function fetchUserMessages(params: {
     for (const m of res.messages ?? []) {
       if (!m.ts) continue;
       if (m.user !== userId) continue;
-      const iso = new Date(Number(m.ts) * 1000).toISOString();
-      const summary: SlackMessageSummary = {
+      out.push({
         ts: m.ts,
-        iso,
+        iso: new Date(Number(m.ts) * 1000).toISOString(),
         userId: m.user ?? "",
         userName: await resolveUserName(m.user),
         text: m.text ?? "",
-      };
-      if (includeThreadReplies && m.thread_ts && m.reply_count && m.reply_count > 0) {
-        const threadTs = m.thread_ts;
-        try {
-          const replies = await callSlack("conversations.replies", () =>
-            client.conversations.replies({
-              channel: channelId,
-              ts: threadTs,
-              limit: 200,
-            })
-          );
-          summary.threadReplies = [];
-          for (const r of replies.messages ?? []) {
-            if (!r.ts || r.ts === m.ts) continue;
-            if (r.user !== userId) continue;
-            summary.threadReplies.push({
-              ts: r.ts,
-              iso: new Date(Number(r.ts) * 1000).toISOString(),
-              userId: r.user ?? "",
-              userName: await resolveUserName(r.user),
-              text: r.text ?? "",
-            });
-          }
-        } catch {
-          // Ignore per-thread errors; they shouldn't block the run.
-        }
-      }
-      out.push(summary);
+        threadTs: m.thread_ts && m.reply_count ? m.thread_ts : undefined,
+      });
     }
     cursor = res.response_metadata?.next_cursor || undefined;
   } while (cursor);
+
+  // Thread replies are independent lookups, so fetch every message's thread
+  // concurrently instead of one round-trip at a time - this is the biggest
+  // lever on total request time for a person who posts in threads a lot.
+  if (includeThreadReplies) {
+    await Promise.all(
+      out
+        .filter((m) => m.threadTs)
+        .map(async (m) => {
+          try {
+            const replies = await callSlack("conversations.replies", () =>
+              client.conversations.replies({
+                channel: channelId,
+                ts: m.threadTs!,
+                limit: 200,
+              })
+            );
+            const threadReplies: SlackMessageSummary[] = [];
+            for (const r of replies.messages ?? []) {
+              if (!r.ts || r.ts === m.ts) continue;
+              if (r.user !== userId) continue;
+              threadReplies.push({
+                ts: r.ts,
+                iso: new Date(Number(r.ts) * 1000).toISOString(),
+                userId: r.user ?? "",
+                userName: await resolveUserName(r.user),
+                text: r.text ?? "",
+              });
+            }
+            m.threadReplies = threadReplies;
+          } catch {
+            // Ignore per-thread errors; they shouldn't block the run.
+          }
+        })
+    );
+  }
+  for (const m of out) delete m.threadTs;
 
   return out.sort((a, b) => Number(a.ts) - Number(b.ts));
 }

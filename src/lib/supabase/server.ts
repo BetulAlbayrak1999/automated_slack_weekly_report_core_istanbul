@@ -1,12 +1,12 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 
 /**
  * Auth-aware client for use in Server Components / Route Handlers. Reads and
  * writes the session cookie so `supabase.auth.getUser()` reflects the signed-in
- * visitor. Uses the public anon key — access control comes from the session,
- * not from elevated privileges.
+ * visitor. Uses the public anon key — access control (including the
+ * per-user `app_settings` row) comes entirely from the session plus Row
+ * Level Security, never from an elevated service-role key.
  */
 export async function createClient() {
   const cookieStore = await cookies();
@@ -34,19 +34,5 @@ export async function createClient() {
         },
       },
     }
-  );
-}
-
-/**
- * Privileged client for app-wide config (the `app_settings` table) that isn't
- * owned by any one user. Bypasses Row Level Security via the service role
- * key, so it must only ever be imported from server-only code (never a
- * client component) and the key must never be prefixed NEXT_PUBLIC_.
- */
-export function createAdminClient() {
-  return createSupabaseClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
   );
 }

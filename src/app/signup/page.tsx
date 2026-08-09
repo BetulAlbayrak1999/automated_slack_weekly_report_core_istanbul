@@ -1,13 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { AuthShell } from "@/components/AuthShell";
-import { createClient } from "@/lib/supabase/client";
+import { markSessionStarted } from "@/lib/session";
 
 export default function SignupPage() {
-  const router = useRouter();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -33,15 +31,15 @@ export default function SignupPage() {
         return;
       }
 
-      // Signup route already set the session cookie; sync the browser client
-      // and drop straight into the app.
-      const supabase = createClient();
-      await supabase.auth.signInWithPassword({ email, password });
-      router.push("/");
-      router.refresh();
+      // The signup route already set the session cookie on this response, so
+      // the browser is authenticated as soon as this fetch resolves. A full
+      // navigation (rather than a client-side router.push) is what makes
+      // Chrome/Firefox/Safari reliably offer to save the password just used.
+      markSessionStarted();
+      window.location.href = "/app";
+      return;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
       setLoading(false);
     }
   }
@@ -52,10 +50,12 @@ export default function SignupPage() {
         eyebrow="Almost there"
         title="Check your email"
         subtitle="One more step before you can sign in."
+        backHref="/login"
+        backLabel="Back to sign in"
       >
         <p className="text-sm text-gray-600">
           We sent a confirmation link to <strong>{email}</strong>. Click it, then{" "}
-          <Link href="/login" className="font-semibold text-brand hover:underline">
+          <Link href="/login" className="font-semibold text-core hover:underline">
             sign in
           </Link>
           .
@@ -69,10 +69,12 @@ export default function SignupPage() {
       eyebrow="Get started"
       title="Create an account"
       subtitle="You'll need an invite code from your admin."
+      backHref="/"
+      backLabel="Back to home"
       footer={
         <>
           Already have an account?{" "}
-          <Link href="/login" className="font-semibold text-brand hover:underline">
+          <Link href="/login" className="font-semibold text-core hover:underline">
             Sign in
           </Link>
         </>
@@ -92,7 +94,7 @@ export default function SignupPage() {
             autoComplete="name"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
-            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-core focus:outline-none focus:ring-2 focus:ring-core/20"
             placeholder="Jane Doe"
           />
         </div>
@@ -104,7 +106,7 @@ export default function SignupPage() {
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-core focus:outline-none focus:ring-2 focus:ring-core/20"
             placeholder="you@company.com"
           />
         </div>
@@ -117,7 +119,7 @@ export default function SignupPage() {
             autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-core focus:outline-none focus:ring-2 focus:ring-core/20"
             placeholder="At least 8 characters"
           />
         </div>
@@ -130,14 +132,14 @@ export default function SignupPage() {
             required
             value={inviteCode}
             onChange={(e) => setInviteCode(e.target.value)}
-            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm tracking-wide focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm tracking-wide focus:border-core focus:outline-none focus:ring-2 focus:ring-core/20"
             placeholder="Given to you by your admin"
           />
         </div>
         <button
           type="submit"
           disabled={loading}
-          className="w-full rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+          className="w-full rounded-lg bg-core px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
         >
           {loading ? "Creating account…" : "Create account"}
         </button>

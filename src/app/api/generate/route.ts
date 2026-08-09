@@ -42,14 +42,17 @@ export async function POST(req: Request) {
       );
     }
 
-    const settings = await loadSettings();
-    const channel = body.channel || settings.channel;
-    const llmSettings: LlmSettings = { ...settings.llm, ...(body.llm ?? {}) };
+    const t0 = Date.now();
 
-    const user = await getUser(body.userId);
+    // Settings (Supabase) and the Slack user profile don't depend on each
+    // other, so fetch them concurrently rather than one after the other.
+    const [settings, user] = await Promise.all([loadSettings(), getUser(body.userId)]);
     if (!user) {
       return NextResponse.json({ error: "Slack user not found." }, { status: 404 });
     }
+
+    const channel = body.channel || settings.channel;
+    const llmSettings: LlmSettings = { ...settings.llm, ...(body.llm ?? {}) };
 
     const messages = await fetchUserMessages({
       channel,
@@ -57,6 +60,7 @@ export async function POST(req: Request) {
       startIso: body.startIso,
       endIso: body.endIso,
     });
+    const tMessages = Date.now();
 
     if (!messages.length) {
       return NextResponse.json(
@@ -86,6 +90,7 @@ export async function POST(req: Request) {
       messages,
       language,
     });
+    const tLlm = Date.now();
 
     const reportPayload = {
       fullName,
@@ -99,6 +104,10 @@ export async function POST(req: Request) {
     };
 
     const docxBuffer = await renderReportDocx(reportPayload);
+
+    console.log(
+      `[generate] slack=${tMessages - t0}ms llm(${llmSettings.provider})=${tLlm - tMessages}ms docx=${Date.now() - tLlm}ms total=${Date.now() - t0}ms messages=${messages.length}`
+    );
 
     return NextResponse.json({
       user: { id: user.id, fullName, jobTitle },

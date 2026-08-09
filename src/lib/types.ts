@@ -30,6 +30,8 @@ export interface SlackMessageSummary {
   userName: string;
   text: string;
   threadReplies?: SlackMessageSummary[];
+  /** Internal: set while fetching, stripped before the list is returned. */
+  threadTs?: string;
 }
 
 export interface ReportPayload {

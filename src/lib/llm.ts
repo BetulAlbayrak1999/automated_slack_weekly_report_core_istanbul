@@ -106,7 +106,17 @@ function parseJsonReport(raw: string): GeneratedReportSections {
   const match = cleaned.match(/\{[\s\S]*\}/);
   const jsonStr = match ? match[0] : cleaned;
 
-  const parsed = JSON.parse(jsonStr) as Partial<GeneratedReportSections>;
+  let parsed: Partial<GeneratedReportSections>;
+  try {
+    parsed = JSON.parse(jsonStr);
+  } catch (err) {
+    const preview = jsonStr.length > 200 ? `${jsonStr.slice(0, 200)}…` : jsonStr;
+    throw new Error(
+      `LLM response was not valid JSON (possibly truncated - try a higher max_tokens or a shorter date range): ${
+        err instanceof Error ? err.message : String(err)
+      }. Response started with: ${preview}`
+    );
+  }
   const achievements = Array.isArray(parsed.achievements)
     ? parsed.achievements.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim())
     : [];
@@ -118,6 +128,32 @@ function parseJsonReport(raw: string): GeneratedReportSections {
     throw new Error("LLM response did not contain any achievements or priorities.");
   }
   return { achievements, priorities };
+}
+
+const LLM_TIMEOUT_MS = 25_000;
+
+/**
+ * Fails fast instead of silently riding out to Vercel's `maxDuration`. A
+ * provider that hangs shouldn't turn a ~5s-normally request into a 60s
+ * platform-level timeout with a useless error message.
+ */
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`${label} took longer than ${ms / 1000}s and was aborted.`)),
+      ms
+    );
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 export async function generateReportSections(params: {
@@ -134,11 +170,15 @@ export async function generateReportSections(params: {
   const body = serializeMessages(messages);
   const userPrompt = `${header}\n${body}\n\nRespond with the JSON object described in the system prompt.`;
 
-  const raw = await callLlm({
-    settings,
-    system: settings.systemPrompt + languageInstruction(language),
-    user: userPrompt,
-  });
+  const raw = await withTimeout(
+    callLlm({
+      settings,
+      system: settings.systemPrompt + languageInstruction(language),
+      user: userPrompt,
+    }),
+    LLM_TIMEOUT_MS,
+    `${settings.provider} request`
+  );
   return parseJsonReport(raw);
 }
 
@@ -197,7 +237,9 @@ async function callAnthropic(args: {
 
   const res = await client.messages.create({
     model: args.settings.model,
-    max_tokens: 2048,
+    // A busy week can legitimately produce 12+ detailed achievement bullets
+    // per the system prompt - too low a ceiling truncates the JSON mid-string.
+    max_tokens: 4096,
     temperature: args.settings.temperature,
     system: args.system,
     messages: [{ role: "user", content: args.user }],
@@ -231,12 +273,28 @@ async function callDeepSeek(args: {
   const res = await client.chat.completions.create({
     model: args.settings.model,
     temperature: args.settings.temperature,
+    // A busy week can legitimately produce 12+ detailed achievement bullets
+    // per the system prompt (we've seen 30+ for a very active week) - too low
+    // a ceiling truncates the JSON mid-string instead of finishing cleanly.
+    // Disabling thinking mode (below) means this budget is spent almost
+    // entirely on the actual answer, not reasoning, so it isn't a latency
+    // concern the way raising it would be with thinking enabled.
     max_tokens: 8000,
     response_format: { type: "json_object" },
     messages: [
       { role: "system", content: args.system },
       { role: "user", content: args.user },
     ],
+    // DeepSeek V4 models run extended "thinking" by default (high effort),
+    // which we measured adding several extra seconds of reasoning-token
+    // latency for no quality benefit on this task - the system prompt above
+    // already spells out the extraction rules explicitly, so there's nothing
+    // for chain-of-thought to add. Disabling it is the single biggest lever
+    // on report generation time. Older `deepseek-chat` / `deepseek-reasoner`
+    // aliases ignore this field harmlessly.
+    thinking: { type: "disabled" },
+  } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming & {
+    thinking: { type: "disabled" };
   });
 
   const text = res.choices[0]?.message?.content ?? "";
