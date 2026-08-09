@@ -6,14 +6,16 @@ import {
   type ReportLanguage,
 } from "@/lib/language";
 import { generateReportSections } from "@/lib/llm";
-import { renderReportPdfFromPayload } from "@/lib/pdf";
 import { loadSettings } from "@/lib/settings";
 import { fetchUserMessages, getUser } from "@/lib/slack";
 import type { LlmSettings } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 120;
+// Hobby-plan-safe ceiling (Vercel caps Hobby functions at 60s). DOCX-only
+// generation is just one LLM call + an in-memory zip rewrite, so this is
+// generous headroom rather than an expected duration.
+export const maxDuration = 60;
 
 interface GenerateRequestBody {
   userId: string;
@@ -22,7 +24,6 @@ interface GenerateRequestBody {
   channel?: string;
   fullName?: string;
   jobTitle?: string;
-  format?: "docx" | "pdf" | "both";
   llm?: Partial<LlmSettings>;
   /**
    * Optional override for the detected report language.  When omitted we
@@ -97,16 +98,7 @@ export async function POST(req: Request) {
       language,
     };
 
-    const wantsPdf = body.format === "pdf" || body.format === "both" || !body.format;
-    const wantsDocx = body.format === "docx" || body.format === "both" || !body.format;
-
-    // DOCX and PDF are independent (PDF is built directly from the payload,
-    // not from the DOCX buffer), so we render both concurrently to shave
-    // ~1-3 seconds off the total request time.
-    const [docxBuffer, pdfBuffer] = await Promise.all([
-      wantsDocx ? renderReportDocx(reportPayload) : Promise.resolve(null),
-      wantsPdf ? renderReportPdfFromPayload(reportPayload) : Promise.resolve(null),
-    ]);
+    const docxBuffer = await renderReportDocx(reportPayload);
 
     return NextResponse.json({
       user: { id: user.id, fullName, jobTitle },
@@ -116,18 +108,10 @@ export async function POST(req: Request) {
       language,
       sections,
       files: {
-        docx: docxBuffer
-          ? {
-              filename: buildFilename(fullName, body.startIso, body.endIso, "docx"),
-              base64: docxBuffer.toString("base64"),
-            }
-          : undefined,
-        pdf: pdfBuffer
-          ? {
-              filename: buildFilename(fullName, body.startIso, body.endIso, "pdf"),
-              base64: pdfBuffer.toString("base64"),
-            }
-          : undefined,
+        docx: {
+          filename: buildFilename(fullName, body.startIso, body.endIso, "docx"),
+          base64: docxBuffer.toString("base64"),
+        },
       },
     });
   } catch (err) {

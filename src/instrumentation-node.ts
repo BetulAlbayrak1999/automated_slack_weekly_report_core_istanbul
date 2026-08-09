@@ -3,7 +3,6 @@
 // the edge runtime.
 import dns from "node:dns";
 import { warmupDocxTemplate } from "./lib/docx";
-import { warmupPdfBrowser } from "./lib/pdf";
 
 // Node 17+ defaults DNS lookup order to "verbatim", which uses whatever order
 // the OS returns. On some VPN / dual-stack setups the OS returns an IPv6
@@ -17,11 +16,10 @@ try {
   // Older Node versions may not support it; safe to ignore.
 }
 
-// Kick off both slow one-time initializations in parallel as soon as the
-// server process boots, so the first user-triggered report doesn't pay for
-// them. Errors here are swallowed on purpose \u2014 they'll surface again with
-// a useful message when a real request comes in.
+// Kick off the slow one-time template read as soon as the server process
+// boots, so the first user-triggered report doesn't pay for it. Errors here
+// are swallowed on purpose \u2014 they'll surface again with a useful message
+// when a real request comes in.
 warmupDocxTemplate().catch((err) =>
   console.warn("[startup] template warmup failed:", err?.message ?? err)
 );
-warmupPdfBrowser();

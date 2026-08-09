@@ -1,9 +1,7 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
+import { createAdminClient } from "./supabase/server";
 import type { AppSettings } from "./types";
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
+const SETTINGS_ROW_ID = "default";
 
 const DEFAULT_SYSTEM_PROMPT = `You are an assistant that turns a period of Slack check-in / check-out messages
 from ONE team member into a COMPLETE and DETAILED weekly status report.
@@ -86,29 +84,34 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
 };
 
-async function ensureDataDir() {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-}
-
 export async function loadSettings(): Promise<AppSettings> {
-  try {
-    const raw = await fs.readFile(SETTINGS_FILE, "utf8");
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    return {
-      channel: parsed.channel ?? DEFAULT_SETTINGS.channel,
-      llm: {
-        ...DEFAULT_SETTINGS.llm,
-        ...(parsed.llm ?? {}),
-      },
-    };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from("app_settings")
+    .select("channel, llm")
+    .eq("id", SETTINGS_ROW_ID)
+    .maybeSingle();
+
+  if (error || !data) return DEFAULT_SETTINGS;
+
+  return {
+    channel: data.channel ?? DEFAULT_SETTINGS.channel,
+    llm: {
+      ...DEFAULT_SETTINGS.llm,
+      ...((data.llm as Partial<AppSettings["llm"]>) ?? {}),
+    },
+  };
 }
 
 export async function saveSettings(next: AppSettings): Promise<void> {
-  await ensureDataDir();
-  await fs.writeFile(SETTINGS_FILE, JSON.stringify(next, null, 2), "utf8");
+  const supabase = createAdminClient();
+  const { error } = await supabase.from("app_settings").upsert({
+    id: SETTINGS_ROW_ID,
+    channel: next.channel,
+    llm: next.llm,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) throw new Error(`Failed to save settings: ${error.message}`);
 }
 
 export { DEFAULT_SETTINGS, DEFAULT_SYSTEM_PROMPT };

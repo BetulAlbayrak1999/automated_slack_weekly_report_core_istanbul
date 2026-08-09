@@ -1,6 +1,6 @@
 // End-to-end generator you can run from the CLI. Uses the same lib code as the
 // Next.js API route: fetches your Slack messages, summarizes with DeepSeek, and
-// writes reports/<user>_<start>-<end>.docx and .pdf.
+// writes reports/<user>_<start>-<end>.docx.
 //
 // Usage:
 //   node scripts/generate-report.mjs --user <slack-user-id-or-name> \
@@ -64,16 +64,12 @@ const endIso = new Date(`${endDate}T23:59:59.999`).toISOString();
 // We import the library modules via file:// URLs after transpiling? No — the lib
 // modules are TS. Simpler: re-implement the tiny orchestration here using the
 // npm dependencies directly so we don't need ts-node.
-const [{ WebClient }, { default: Docxtemplater }, { default: PizZip }, mammothMod, puppeteerMod] =
+const [{ WebClient }, { default: Docxtemplater }, { default: PizZip }] =
   await Promise.all([
     import("@slack/web-api"),
     import("docxtemplater"),
     import("pizzip"),
-    import("mammoth"),
-    import("puppeteer"),
   ]);
-const mammoth = mammothMod.default || mammothMod;
-const puppeteer = puppeteerMod.default || puppeteerMod;
 const { default: OpenAI } = await import("openai");
 
 // ---- Slack ----
@@ -200,7 +196,7 @@ Respond with the JSON object described in the system prompt.`;
   };
 }
 
-// ---- DOCX + PDF rendering ----
+// ---- DOCX rendering ----
 function fmt(d) {
   const dt = new Date(d);
   const dd = String(dt.getDate()).padStart(2, "0");
@@ -219,46 +215,6 @@ function renderDocx(payload) {
   });
   doc.render(payload);
   return doc.getZip().generate({ type: "nodebuffer", compression: "DEFLATE" });
-}
-
-const PDF_CSS = `
-  @page { size: A4; margin: 24mm 20mm; }
-  html, body { margin: 0; padding: 0; font-family: "Montserrat", "Segoe UI", Roboto, Arial, sans-serif; color: #1a1a1a; }
-  body { font-size: 12pt; line-height: 1.5; }
-  h1 { font-size: 20pt; color: #4A154B; margin: 0 0 8pt 0; font-weight: 700; }
-  h1:first-of-type { font-size: 26pt; border-bottom: 2px solid #4A154B; padding-bottom: 6pt; margin-bottom: 12pt; }
-  h2, h3 { font-size: 14pt; color: #4A154B; margin: 14pt 0 6pt 0; font-weight: 600; }
-  ul { margin: 4pt 0 10pt 22pt; padding: 0; }
-  li { margin: 0 0 4pt 0; }
-`;
-async function renderPdf(docxBuffer) {
-  const { value: html } = await mammoth.convertToHtml(
-    { buffer: docxBuffer },
-    {
-      styleMap: [
-        "p[style-name='Heading 1'] => h1:fresh",
-        "p[style-name='Heading 2'] => h2:fresh",
-        "p[style-name='Heading 3'] => h3:fresh",
-      ],
-    }
-  );
-  const full = `<!doctype html><html><head><meta charset="utf-8"/><style>${PDF_CSS}</style></head><body>${html}</body></html>`;
-  const browser = await puppeteer.launch({
-    headless: true,
-    args: ["--no-sandbox", "--disable-setuid-sandbox"],
-  });
-  try {
-    const page = await browser.newPage();
-    await page.setContent(full, { waitUntil: "load" });
-    const pdf = await page.pdf({
-      format: "A4",
-      printBackground: true,
-      margin: { top: "24mm", right: "20mm", bottom: "24mm", left: "20mm" },
-    });
-    return Buffer.from(pdf);
-  } finally {
-    await browser.close();
-  }
 }
 
 // ---- Main ----
@@ -300,20 +256,16 @@ async function main() {
   };
 
   const docxBuffer = renderDocx(payload);
-  const pdfBuffer = await renderPdf(docxBuffer);
 
   const safe = fullName.replace(/[^a-z0-9]+/gi, "-").replace(/(^-|-$)/g, "");
   const stamp = `${startDate.replace(/-/g, "")}-${endDate.replace(/-/g, "")}`;
   mkdirSync("reports", { recursive: true });
   const docxPath = path.join("reports", `weekly-report_${safe}_${stamp}.docx`);
-  const pdfPath = path.join("reports", `weekly-report_${safe}_${stamp}.pdf`);
   writeFileSync(docxPath, docxBuffer);
-  writeFileSync(pdfPath, pdfBuffer);
 
   console.log("");
   console.log("Generated:");
   console.log("  " + path.resolve(docxPath));
-  console.log("  " + path.resolve(pdfPath));
 }
 
 main().catch((err) => {

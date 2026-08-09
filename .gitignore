@@ -11,10 +11,6 @@ out
 .env.local
 .env.*.local
 
-# local state
-data/settings.json
-data/cache/
-
 # system
 .DS_Store
 Thumbs.db

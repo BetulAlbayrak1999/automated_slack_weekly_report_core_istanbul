@@ -1,12 +1,14 @@
 "use client";
 
 import { format, subDays } from "date-fns";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { MessagePreview } from "@/components/MessagePreview";
 import { ReportPreview } from "@/components/ReportPreview";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { UserPicker } from "@/components/UserPicker";
+import { createClient } from "@/lib/supabase/client";
 import type {
   AppSettings,
   SlackMessageSummary,
@@ -31,7 +33,6 @@ interface GeneratedReport {
   language: "en" | "ar";
   files: {
     docx?: { filename: string; base64: string };
-    pdf?: { filename: string; base64: string };
   };
 }
 
@@ -62,6 +63,8 @@ function downloadBase64(filename: string, base64: string, mime: string) {
 }
 
 export default function Home() {
+  const router = useRouter();
+  const [userEmail, setUserEmail] = useState<string | null>(null);
   const [users, setUsers] = useState<SlackUserSummary[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [selectedUser, setSelectedUser] = useState<SlackUserSummary | null>(null);
@@ -108,8 +111,17 @@ export default function Home() {
 
   useEffect(() => {
     loadUsersAndSettings();
+    const supabase = createClient();
+    supabase.auth.getUser().then(({ data }) => setUserEmail(data.user?.email ?? null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function handleSignOut() {
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    router.push("/login");
+    router.refresh();
+  }
 
   const activeChannel = settings?.channel ?? "attendance-and-tasks";
 
@@ -166,7 +178,6 @@ export default function Home() {
           endIso,
           fullName,
           jobTitle,
-          format: "both",
         }),
       }).then((r) => r.json());
       if (res.error) throw new Error(res.error);
@@ -236,12 +247,22 @@ export default function Home() {
         </div>
         <div className="flex items-center gap-2">
           {providerBadge}
+          {userEmail && (
+            <span className="hidden text-xs text-gray-500 sm:inline">{userEmail}</span>
+          )}
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
             className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:border-brand hover:text-brand"
           >
             Settings
+          </button>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:border-red-300 hover:text-red-700"
+          >
+            Sign out
           </button>
         </div>
       </header>
@@ -346,7 +367,7 @@ export default function Home() {
               )}
             </div>
             <p className="mt-1 text-xs text-gray-500">
-              This preview mirrors the DOCX / PDF that will be generated using your
+              This preview mirrors the DOCX that will be generated using your
               template. The report language is auto-detected from the Slack messages.
             </p>
             {report ? (
@@ -368,21 +389,6 @@ export default function Home() {
                       className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90"
                     >
                       Download DOCX
-                    </button>
-                  )}
-                  {report.files.pdf && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        downloadBase64(
-                          report.files.pdf!.filename,
-                          report.files.pdf!.base64,
-                          "application/pdf"
-                        )
-                      }
-                      className="rounded-lg border border-brand bg-white px-4 py-2 text-sm font-semibold text-brand transition hover:bg-brand/5"
-                    >
-                      Download PDF
                     </button>
                   )}
                 </div>

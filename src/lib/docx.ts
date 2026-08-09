@@ -153,32 +153,6 @@ export function warmupDocxTemplate(): Promise<Buffer> {
   return loadTemplate();
 }
 
-// ---------- Template asset extraction ----------
-
-interface TemplateAssets {
-  /** JPEG logo (word/media/image1.jpg) as `data:image/jpeg;base64,...` */
-  logoDataUri: string | null;
-}
-
-let assetsCache: TemplateAssets | null = null;
-
-/**
- * Pull re-usable assets (right now: the Core logo image) out of the DOCX
- * template so `pdf.ts` can reuse them in the HTML-based PDF without ever
- * touching disk again.
- */
-export async function getTemplateAssets(): Promise<TemplateAssets> {
-  if (assetsCache) return assetsCache;
-  const buffer = await loadTemplate();
-  const zip = new PizZip(buffer);
-  const logoFile = zip.file("word/media/image1.jpg");
-  const logoDataUri = logoFile
-    ? `data:image/jpeg;base64,${logoFile.asNodeBuffer().toString("base64")}`
-    : null;
-  assetsCache = { logoDataUri };
-  return assetsCache;
-}
-
 // ---------- Rendering ----------
 
 export async function renderReportDocx(payload: ReportPayload): Promise<Buffer> {
